@@ -3,7 +3,7 @@
 Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play → Practice 模式不保存历史圈速。
 本项目是一个 **iPhone App**：局域网内接收 Project CARS 2 广播的 UDP 遥测，在本地自动识别并保存每一圈的圈速、分段和遥测曲线，随时回看自己的练习历史。
 
-> 仓库状态：**初始化阶段**（2026-12-17）。目前只有调研文档和抓包工具，App 代码尚未开始；Xcode 工程需要在 macOS 上创建。
+> 仓库状态：**M0 协议验证完成**（2026-12-17）。已用真实 Practice 抓包确认游戏在 `UDP Protocol Version = Project CARS 1` 下发送 PC1 兼容格式（1367 B telemetry @ 60 Hz + 1347 B strings），圈速/分段/无效圈标记/车辆赛道信息全部可用；解码器与 App 代码尚未开始，Xcode 工程需在 macOS 上创建。
 
 ## 目标
 
@@ -27,7 +27,7 @@ Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play 
 | PC2 只发广播 | 游戏的 UDP 遥测固定发往端口 5606 的全局广播地址，不能直接指定手机 IP | 同上；App 始终监听本地 5606，广播和单播一视同仁 |
 | 后台录制受限 | iOS 会挂起后台 App，Practice 一场可能十几分钟 | 录制期间保持前台并禁用自动锁屏；后续再评估其他保活方案 |
 | 数据量 | 60 Hz 时 telemetry + timings 约 1.6 KB/帧 ≈ 6 MB/分钟 | 原始数据压缩/按需存储；持久化曲线做降采样，见架构文档 |
-| 协议有多个版本 | 游戏内 `UDP Protocol Version` 可选 `Project CARS 1`（RS Dash / SRT 教程推荐）或 `Project CARS 2`（原生） | 先实现 PC2 原生协议，抓包验证 Practice 模式数据完整性；PC1 兼容格式作为备选，见 [协议文档](docs/pc2-udp-protocol.md) |
+| 协议有多个版本 | 游戏内 `UDP Protocol Version` 可选 `Project CARS 1`（RS Dash / SRT 教程推荐）或 `Project CARS 2`（原生） | **实测（2026-12-17）：`Project CARS 1` 模式发送 PC1 兼容格式，Practice 下数据完整**，作为当前目标协议；PC2 原生协议留作备选，见 [协议文档](docs/pc2-udp-protocol.md) |
 
 ## 系统方案
 
@@ -35,7 +35,7 @@ Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play 
 ┌─────────────────────────────┐
 │ Project CARS 2 (Windows)    │
 │ Options → System → UDP      │
-│  Frequency: 1, Protocol: 2  │
+│  Frequency: 1, Protocol: 1  │
 └──────────────┬──────────────┘
                │ UDP 广播 :5606
        ┌───────┴────────┐
@@ -67,18 +67,21 @@ Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play 
 ├── README.md                             项目总览、路线图
 ├── docs/
 │   ├── architecture.md                   iOS App 架构、数据模型、计圈状态机
-│   ├── pc2-udp-protocol.md               PC2 UDP 协议速查（含字节偏移与来源）
+│   ├── pc2-udp-protocol.md               PC2 UDP 协议速查（PC1 兼容格式实测版 + PC2 原生备选）
+│   ├── captures/
+│   │   └── 2026-12-17-practice-sakitto.md  真实 Practice 抓包的验证记录
 │   └── decisions/
 │       └── 0001-ios-transport-broadcast-vs-unicast-relay.md
 └── tools/
-    └── pc2_capture.py                    Windows 端抓包脚本（生成 .pc2rec，供离线验证协议）
+    ├── pc2_capture.py                    Windows 端抓包 / UDP 单播中继（生成 .pc2rec）
+    └── pc2_analyze.py                    .pc2rec 离线分析：会话信息、圈速、分段、有效性
 ```
 
 ## 路线图
 
 | 里程碑 | 内容 | 产出 |
 | --- | --- | --- |
-| M0 协议取证 | 在 PC 上抓取 Quick Play → Practice 真实遥测（含完整一圈），确认协议版本、包频率和圈速字段 | 脱敏的 `.pc2rec` 测试夹具、字段偏移核对结论 |
+| M0 协议取证 ✅ | 抓取 Quick Play → Practice 真实遥测，确认协议版本、包频率、圈速/分段/无效圈字段 | 已完成：见 [验证记录](docs/captures/2026-12-17-practice-sakitto.md)；剩余补测场景见协议文档 §6 |
 | M1 接收与解码 | `TelemetryCore` 解码 PC2 原生包 + 单元测试；iPhone 端 UDP 监听、实时状态页 | 可显示速度/挡位/圈速的 App 原型 |
 | M2 计圈与历史 | 计圈状态机、官方圈速校验、无效圈判定、SwiftData 持久化、历史列表 | 可日常刷圈使用的 MVP |
 | M3 遥测回看 | 每圈曲线（速度/油门/刹车/挡位/RPM）、分段、两圈对比 | 圈速分析页 |
@@ -92,6 +95,9 @@ Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play 
 # PC 上抓包（与游戏同一台机器或同一局域网；需在游戏里开启 UDP）
 python tools/pc2_capture.py --port 5606 --out captures/practice.pc2rec
 
+# 离线分析抓包：会话信息、每圈圈速/分段/有效性
+python tools/pc2_analyze.py captures/practice.pc2rec
+
 # 仅做 PC → iPhone 单播中继（路径 B，不需要 multicast 授权）
 python tools/pc2_capture.py --relay 192.168.1.50:5606
 ```
@@ -99,13 +105,15 @@ python tools/pc2_capture.py --relay 192.168.1.50:5606
 游戏内设置：`Options → System`
 
 - `UDP Frequency`：`1`（60 Hz，数据最全；抓包分析也可用 `5` 即 20 Hz）
-- `UDP Protocol Version`：`Project CARS 2`（原生协议，本项目首选；若 M0 发现 Practice 下数据不全再评估 `Project CARS 1`）
+- `UDP Protocol Version`：**`Project CARS 1`**（已实测：PC1 兼容格式，1367 B telemetry @ 60 Hz；RS Dash / SRT 也使用该选项）
+- `Shared Memory`：Off（仅 PC 本机用）
 
 抓到的文件不要提交到仓库（已在 `.gitignore` 中忽略），验证完成后挑选一段脱敏样本放入测试夹具。
 
 ## 参考资料
 
-- Slightly Mad Studios, `SMS_UDP_Definitions.hpp`（v2 Patch 5），协议字段偏移的主要依据
+- PC2 自带 PC1 兼容输出参考代码 `projectcar1 UDP.hpp`（SMS）— 当前目标协议的直接依据
+- Slightly Mad Studios, `SMS_UDP_Definitions.hpp`（v2 Patch 5）— PC2 原生协议（备选）
 - 协议偏移交叉核对：[ams2-telemetry protocol/layouts.ts](https://github.com/chris-r-uol/ams2-telemetry/blob/main/src/shared/protocol/layouts.ts)（AMS2 与 PC2 共用该协议，AMS2 额外追加了 tickCount）
 - RS Dash PC2 设置说明（推荐 `Project CARS 1` 协议版本、端口 5606 仅支持广播）：<https://www.rsdash.com/rs-dash-pcars2>
 - SRT PC2 设置说明（UDP 频率表、协议版本选择）：<https://srt-app.com/games/PCARS2/>

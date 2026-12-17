@@ -51,8 +51,8 @@ PACKET_TYPE_NAMES = {
     8: "vehiclenames",
 }
 
-# Datagram sizes documented for Project CARS 2 patch 5 (see
-# docs/pc2-udp-protocol.md). Used only for a warning, never to drop packets.
+# PC2-native packet sizes (see docs/pc2-udp-protocol.md). Used only for a
+# warning, never to drop packets.
 KNOWN_SIZES = {
     0: {556, 559},
     1: {308},
@@ -62,6 +62,12 @@ KNOWN_SIZES = {
     7: {1040},
     8: {1164, 1452},
 }
+
+# "Project CARS 1" compatible mode (PC2 option UDP Protocol Version =
+# "Project CARS 1"): all packets are one of these sizes; byte 2 holds
+# packetType | (sequence << 2), byte 3 holds game/session state.
+PC1_SIZES = {1367, 1347, 1028}
+PC1_TYPE_NAMES = {0: "telemetry", 1: "strings", 2: "strings+"}
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -106,13 +112,34 @@ def open_sink(path: str, use_gzip: bool) -> io.BufferedIOBase:
     return open(path, "wb")
 
 
-def format_summary(counts: dict[tuple[int, int, int], int], total_packets: int, total_bytes: int, elapsed: float) -> str:
+def classify_packet(payload: bytes) -> tuple[str, int, int, str]:
+    """Return (format, packet_type, version, name) for summary accounting."""
+    size = len(payload)
+    if size in PC1_SIZES and size >= 3:
+        ptype = payload[2] & 0x03
+        build = struct.unpack_from("<H", payload, 0)[0]
+        return "pc1", ptype, build, PC1_TYPE_NAMES.get(ptype, "unknown")
+    if size >= PACKET_HEADER.size:
+        _pn, _cn, _pi, _pt, ptype, pver = PACKET_HEADER.unpack_from(payload, 0)
+        return "pc2", ptype, pver, PACKET_TYPE_NAMES.get(ptype, "unknown")
+    return "short", -1, 0, "short"
+
+
+def format_summary(
+    counts: dict[tuple[str, int, int, int], int], total_packets: int, total_bytes: int, elapsed: float
+) -> str:
     lines = []
     rate = total_packets / elapsed if elapsed > 0 else 0.0
     lines.append(f"duration: {elapsed:.1f} s, packets: {total_packets} ({rate:.1f}/s), bytes: {total_bytes}")
-    for (ptype, pver, size), count in sorted(counts.items()):
-        name = PACKET_TYPE_NAMES.get(ptype, "unknown")
-        lines.append(f"  type {ptype:>2} {name:<13} v{pver} {size:>5} B  x{count}")
+    for (fmt, ptype, pver, size), count in sorted(counts.items()):
+        if fmt == "pc1":
+            name = PC1_TYPE_NAMES.get(ptype, "unknown")
+            lines.append(f"  {fmt} type {ptype:>2} {name:<13} build {pver} {size:>5} B  x{count}")
+        elif fmt == "pc2":
+            name = PACKET_TYPE_NAMES.get(ptype, "unknown")
+            lines.append(f"  {fmt} type {ptype:>2} {name:<13} v{pver} {size:>5} B  x{count}")
+        else:
+            lines.append(f"  {fmt} {size:>5} B  x{count}")
     return "\n".join(lines)
 
 
@@ -151,11 +178,11 @@ def main(argv: list[str]) -> int:
     start_time = None
     start_wall = time.monotonic()
     first_ts = None
-    counts: dict[tuple[int, int, int], int] = {}
+    counts: dict[tuple[str, int, int, int], int] = {}
     total_packets = 0
     total_bytes = 0
     short_packets = 0
-    unknown_sizes: dict[tuple[int, int], int] = {}
+    unknown_sizes: dict[tuple[str, int, int], int] = {}
     relay_errors = 0
     last_report = start_wall
 
@@ -193,14 +220,20 @@ def main(argv: list[str]) -> int:
 
             total_packets += 1
             total_bytes += len(payload)
-            if len(payload) < PACKET_HEADER.size:
+            fmt, ptype, pver, _name = classify_packet(payload)
+            if fmt == "short":
                 short_packets += 1
             else:
-                _packet_number, _category_number, _part_idx, _part_total, ptype, pver = PACKET_HEADER.unpack_from(payload, 0)
-                counts[(ptype, pver, len(payload))] = counts.get((ptype, pver, len(payload)), 0) + 1
-                expected = KNOWN_SIZES.get(ptype)
-                if expected is not None and len(payload) not in expected:
-                    unknown_sizes[(ptype, len(payload))] = unknown_sizes.get((ptype, len(payload)), 0) + 1
+                key = (fmt, ptype, pver, len(payload))
+                counts[key] = counts.get(key, 0) + 1
+                if fmt == "pc2":
+                    expected = KNOWN_SIZES.get(ptype)
+                    if expected is not None and len(payload) not in expected:
+                        bad = ("pc2", ptype, len(payload))
+                        unknown_sizes[bad] = unknown_sizes.get(bad, 0) + 1
+                elif fmt == "pc1" and len(payload) not in PC1_SIZES:
+                    bad = ("pc1", ptype, len(payload))
+                    unknown_sizes[bad] = unknown_sizes.get(bad, 0) + 1
 
             if not args.quiet and now - last_report >= 5.0:
                 last_report = now
@@ -220,8 +253,8 @@ def main(argv: list[str]) -> int:
     if short_packets:
         print(f"warning: {short_packets} packet(s) shorter than the 12-byte header")
     if unknown_sizes:
-        detail = ", ".join(f"type {pt} size {sz} x{n}" for (pt, sz), n in sorted(unknown_sizes.items()))
-        print(f"note: sizes outside documented PC2 set: {detail}")
+        detail = ", ".join(f"{fmt} type {pt} size {sz} x{n}" for (fmt, pt, sz), n in sorted(unknown_sizes.items()))
+        print(f"note: sizes outside documented sets: {detail}")
     if relay_errors:
         print(f"warning: {relay_errors} relay send error(s)")
     if args.out:
