@@ -1,0 +1,112 @@
+# PC2 Telemetry（暂定名）
+
+Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play → Practice 模式不保存历史圈速。
+本项目是一个 **iPhone App**：局域网内接收 Project CARS 2 广播的 UDP 遥测，在本地自动识别并保存每一圈的圈速、分段和遥测曲线，随时回看自己的练习历史。
+
+> 仓库状态：**初始化阶段**（2026-12-17）。目前只有调研文档和抓包工具，App 代码尚未开始；Xcode 工程需要在 macOS 上创建。
+
+## 目标
+
+- **刷圈不丢数据**：Practice 里跑过的每一圈都自动落盘，按赛道 / 车型 / 场次分组，最佳圈高亮。
+- **圈速可信**：以游戏 Time Stats 包中的官方 `sLastLapTime` 为准，同时保留本地推算值作为兜底；无效圈（出界等）按游戏标记单独标识。
+- **能回看遥测**：每一圈可查看速度、转速、挡位、油门、刹车、方向盘等曲线，并支持两圈对比。
+- **完全离线**：不依赖任何在线账号或服务器，数据只存在 iPhone 上。
+
+## 非目标（当前阶段）
+
+- 不替代 RS Dash / SimHub 做实时仪表盘（实时页只做基础状态展示）。
+- 不直接读取 Windows Shared Memory——iOS 无法访问 PC 的共享内存，只能通过 UDP 或 PC 端转发。
+- 不支持 Project CARS 1 / 3、Assetto Corsa 等其他游戏。
+- 不做云同步、社区排行榜（官方服务已停，做本地个人记录即可）。
+
+## 关键约束（已调研）
+
+| 约束 | 说明 | 应对 |
+| --- | --- | --- |
+| iOS 广播接收需要受限权限 | 在真机上**接收 UDP 广播/组播**必须有 `com.apple.developer.networking.multicast` 授权（需向 Apple 申请），同时需要本地网络隐私授权 | 两条路都支持：直连广播（申请授权）或 **PC 端单播转发**（不需要授权，见 ADR-0001） |
+| PC2 只发广播 | 游戏的 UDP 遥测固定发往端口 5606 的全局广播地址，不能直接指定手机 IP | 同上；App 始终监听本地 5606，广播和单播一视同仁 |
+| 后台录制受限 | iOS 会挂起后台 App，Practice 一场可能十几分钟 | 录制期间保持前台并禁用自动锁屏；后续再评估其他保活方案 |
+| 数据量 | 60 Hz 时 telemetry + timings 约 1.6 KB/帧 ≈ 6 MB/分钟 | 原始数据压缩/按需存储；持久化曲线做降采样，见架构文档 |
+| 协议有多个版本 | 游戏内 `UDP Protocol Version` 可选 `Project CARS 1`（RS Dash / SRT 教程推荐）或 `Project CARS 2`（原生） | 先实现 PC2 原生协议，抓包验证 Practice 模式数据完整性；PC1 兼容格式作为备选，见 [协议文档](docs/pc2-udp-protocol.md) |
+
+## 系统方案
+
+```text
+┌─────────────────────────────┐
+│ Project CARS 2 (Windows)    │
+│ Options → System → UDP      │
+│  Frequency: 1, Protocol: 2  │
+└──────────────┬──────────────┘
+               │ UDP 广播 :5606
+       ┌───────┴────────┐
+       ▼                ▼
+ 直连（需 multicast   PC 端中继/抓包工具
+ 授权）              （转发为 UDP 单播 → iPhone IP:5606）
+       └───────┬────────┘
+               ▼
+┌───────────────────────────────────────┐
+│ iPhone App                            │
+│  Receiver → Decoder → LapTracker      │
+│      → SessionStore (SwiftData)       │
+│      → SwiftUI 历史 / 圈速 / 曲线     │
+└───────────────────────────────────────┘
+```
+
+## 技术选型
+
+- **语言 / UI**：Swift + SwiftUI，最低 iOS 17（SwiftData、Swift Charts）。
+- **网络**：BSD UDP socket 或 `NWListener`（.udp）绑定 `0.0.0.0:5606`，收到广播和单播均可。
+- **存储**：SwiftData 存场次/圈元数据；遥测曲线按圈存压缩后的样本序列。
+- **依赖**：尽量零第三方依赖；核心解码与计圈逻辑放在纯 Swift 的 `TelemetryCore` 包里，便于用录制的 `.pc2rec` 做离线单元测试。
+- **开发环境**：App 需 macOS + Xcode 构建；协议解析、抓包与回放工具在 Windows 也能跑。
+
+## 仓库结构
+
+```text
+.
+├── README.md                             项目总览、路线图
+├── docs/
+│   ├── architecture.md                   iOS App 架构、数据模型、计圈状态机
+│   ├── pc2-udp-protocol.md               PC2 UDP 协议速查（含字节偏移与来源）
+│   └── decisions/
+│       └── 0001-ios-transport-broadcast-vs-unicast-relay.md
+└── tools/
+    └── pc2_capture.py                    Windows 端抓包脚本（生成 .pc2rec，供离线验证协议）
+```
+
+## 路线图
+
+| 里程碑 | 内容 | 产出 |
+| --- | --- | --- |
+| M0 协议取证 | 在 PC 上抓取 Quick Play → Practice 真实遥测（含完整一圈），确认协议版本、包频率和圈速字段 | 脱敏的 `.pc2rec` 测试夹具、字段偏移核对结论 |
+| M1 接收与解码 | `TelemetryCore` 解码 PC2 原生包 + 单元测试；iPhone 端 UDP 监听、实时状态页 | 可显示速度/挡位/圈速的 App 原型 |
+| M2 计圈与历史 | 计圈状态机、官方圈速校验、无效圈判定、SwiftData 持久化、历史列表 | 可日常刷圈使用的 MVP |
+| M3 遥测回看 | 每圈曲线（速度/油门/刹车/挡位/RPM）、分段、两圈对比 | 圈速分析页 |
+| M4 分发 | 申请 multicast 授权或内置 PC 中继、TestFlight | 可安装到真机 |
+
+## 快速开始（当前可用）
+
+没有游戏环境也可以先验证抓包链路：
+
+```bash
+# PC 上抓包（与游戏同一台机器或同一局域网；需在游戏里开启 UDP）
+python tools/pc2_capture.py --port 5606 --out captures/practice.pc2rec
+
+# 仅做 PC → iPhone 单播中继（路径 B，不需要 multicast 授权）
+python tools/pc2_capture.py --relay 192.168.1.50:5606
+```
+
+游戏内设置：`Options → System`
+
+- `UDP Frequency`：`1`（60 Hz，数据最全；抓包分析也可用 `5` 即 20 Hz）
+- `UDP Protocol Version`：`Project CARS 2`（原生协议，本项目首选；若 M0 发现 Practice 下数据不全再评估 `Project CARS 1`）
+
+抓到的文件不要提交到仓库（已在 `.gitignore` 中忽略），验证完成后挑选一段脱敏样本放入测试夹具。
+
+## 参考资料
+
+- Slightly Mad Studios, `SMS_UDP_Definitions.hpp`（v2 Patch 5），协议字段偏移的主要依据
+- 协议偏移交叉核对：[ams2-telemetry protocol/layouts.ts](https://github.com/chris-r-uol/ams2-telemetry/blob/main/src/shared/protocol/layouts.ts)（AMS2 与 PC2 共用该协议，AMS2 额外追加了 tickCount）
+- RS Dash PC2 设置说明（推荐 `Project CARS 1` 协议版本、端口 5606 仅支持广播）：<https://www.rsdash.com/rs-dash-pcars2>
+- SRT PC2 设置说明（UDP 频率表、协议版本选择）：<https://srt-app.com/games/PCARS2/>
+- Apple TN3179《了解本地网络隐私》与 `com.apple.developer.networking.multicast` 文档

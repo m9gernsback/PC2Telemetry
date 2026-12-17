@@ -1,0 +1,27 @@
+# -*- mode: gitignore; -*-
+# macOS / Xcode
+.DS_Store
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+*.xcresult
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Captured telemetry / local analysis artefacts (never commit raw drives)
+captures/
+*.pc2rec
+*.pc2rec.gz
+*.pcapng
+*.pcap
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local env
+.env
