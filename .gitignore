@@ -17,6 +17,7 @@ build/
 /captures/
 *.pc2rec
 *.pc2rec.gz
+!Tests/TelemetryCoreTests/Fixtures/*.pc2rec
 *.pcapng
 *.pcap
 
