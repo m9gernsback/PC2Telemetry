@@ -76,3 +76,10 @@ python tools/pc2_analyze.py captures/practice.pc2rec
 # lap 1: 2:16.020 [VALID], S1 44.228 | S2 55.982 | S3 35.811
 # incomplete lap 2: discarded at 17.843 s (invalidated=True)
 ```
+
+## 7. Swift `TelemetryCore` 交叉验证（2026-12-17）
+
+- 实现：`Sources/TelemetryCore`（`PacketDecoder` / `LapTracker` / `CaptureFile` / `Replay`）+ `Sources/pc2replay` CLI。
+- 命令：`swift run pc2replay captures/practice.pc2rec`（Windows 上先 `source tools/swift_env.sh`，并加 `--scratch-path` 指向 `%TEMP%`）。
+- 输出与 `tools/pc2_analyze.py` 一致：19,976 telemetry + 37 strings；lap 1 = 2:16.020 `[VALID]`，S1 44.228 / S2 55.982 / S3 35.811，8154 帧，vmax 255.2 km/h，max rpm 7996，gears [0,1,2,3,4,5]；incomplete lap 2 = 17.843 s `(invalidated=true)`。
+- 测试：`swift test` 14 个用例通过（含整段抓包回放 `CaptureReplayTests.testPracticeCaptureReplay`）。

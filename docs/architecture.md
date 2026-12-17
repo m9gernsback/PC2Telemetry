@@ -27,6 +27,8 @@ LapTracker                 会话状态机：开始/结束场次、切圈、分�
 
 目标协议已经确定：**PC2 在 `UDP Protocol Version = Project CARS 1` 下发出的 PC1 兼容格式**（1367 B telemetry @ 60 Hz + 1347 B strings），字段与时序见 [pc2-udp-protocol.md](pc2-udp-protocol.md)，实测依据见 [2026-12-17 抓包记录](captures/2026-12-17-practice-sakitto.md)，Python 参考实现见 `tools/pc2_analyze.py`。
 
+**已实现（2026-12-17）**：`TelemetryCore` 的 `PacketDecoder`、`CaptureFile`、`LapTracker`、`Replay` 与 `pc2replay` CLI 已落地在 `Sources/`，14 个 XCTest 通过；其中 `CaptureReplayTests` 对整段真实抓包回放，结果与 Python 参考实现一致。剩余的是 iOS 侧 `TelemetryReceiver`、`SessionStore` 与 SwiftUI 页面（需 macOS/Xcode）。
+
 ## 2. 模块职责
 
 ### TelemetryReceiver（Transport 层）
@@ -112,12 +114,14 @@ SwiftData 模型（草案）：
 | 网络环境 | Wi-Fi 客户端隔离 / AP 隔离会阻断 PC→手机流量 | 诊断页给出排查提示 |
 | 无 Xcode 环境 | 本仓库在 Windows 上初始化 | 文档和纯 Swift 包代码先落盘，Xcode 工程在 Mac 上生成并提交 |
 
-## 4. 测试策略
+## 4. 测试策略（已落地）
 
-- **协议偏移单测**：手工构造最小 1367 B / 1347 B 包，断言每个关键字段；覆盖序号编码（`type | seq<<2`）、位域、负值/无效值。
-- **回放测试**：把 `captures/practice.pc2rec` 的片段（Practice + 1 个有效圈 + 未完成无效圈）做成压缩夹具放 `Tests/Fixtures/`，整段回放断言：场次元数据（Sakitto GP / Porsche 911 Carrera S (992) / 5384.438 m）、1 个有效圈 136.020 s（S1 44.228 / S2 55.982 / S3 35.811）、第 2 圈被丢弃。
-- **状态机单测**（在真实夹具之外用合成序列补边界）：连续有效圈、invalid 标记中途置位、出场阶段长时间 `cur=-1`、暂停/回菜单、丢包跳帧、分段缺失、字符串空包、序号回绕。
-- **Python 交叉验证**：`tools/pc2_analyze.py` 作为参考实现，算法改动时同时对比 Swift 与 Python 输出。
+- **协议偏移单测**（`DecoderTests`）：合成 1367 B / 1347 B 包逐字段断言，覆盖序号编码（`type | seq<<2`）、位域（ABS/无效圈/名次活跃位/倒挡/分段）、负值无效时间、`Data` 切片、类型位不匹配的包。
+- **短样本回放**（`DecoderTests.testShortFixtureReplay`）：`Tests/TelemetryCoreTests/Fixtures/short_window.pc2rec`（81 条记录：1 个 strings 包 + 80 帧遥测）随仓库提交，离线验证字段解码与元数据合并。
+- **整段真实抓包回放**（`CaptureReplayTests`）：读取 `captures/practice.pc2rec`（或 `PC2_CAPTURE`），断言 20,013 条记录 / 19,976 telemetry / 37 strings / 0 unsupported、序号无丢包、上赛道 9.657 s、开始计时 175.742 s、出站圈 166.081 s、1 个有效圈 136.020 s（S1 44.2276 / S2 55.9817 / S3 35.8107，8154 帧，最高 255.15 km/h，7996 rpm）、第 2 圈 17.843 s 被丢弃且 invalidated、ABS 帧 > 0 但第 1 圈无任何无效标记、2 个空 strings 包不覆盖元数据。文件缺失时自动 skip。
+- **状态机单测**（`LapTrackerTests`）：出场阶段 → 有效圈、中途置位无效、participant 无效位、回菜单丢弃未完成圈、连续两圈、序号回绕/跳号丢包、空字符串包不擦除元数据。
+- **Python 交叉验证**：`tools/pc2_analyze.py` 与 Swift `pc2replay` 输出逐行对齐（圈速/分段/帧数/最高速/挡位一致），算法改动时两边一起跑。
+- **Windows 本地执行**：`source tools/swift_env.sh` 配置工具链（Swift 6.4.4），`--scratch-path` 指向 `%TEMP%`（见 README）。
 
 ## 5. 待定问题
 
@@ -125,6 +129,7 @@ SwiftData 模型（草案）：
 2. 曲线存储：降采样进库 vs 每圈存独立二进制文件 + 索引。M2 先用降采样，若对比精度不够再改。
 3. PC 中继形态：Python 单文件脚本 / 带托盘的小工具；MVP 只需 UDP 中继（收广播 → 单播给手机）。
 4. App 正式名称与 Bundle ID。
+5. iOS App target 需在 macOS + Xcode 上创建；`TelemetryCore` 已按 iOS 17 / macOS 14 平台声明，可直接作为本地 Swift Package 依赖接入。
 
 ## 6. 相关文档
 

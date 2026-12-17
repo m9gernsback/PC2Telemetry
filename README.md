@@ -3,7 +3,7 @@
 Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play → Practice 模式不保存历史圈速。
 本项目是一个 **iPhone App**：局域网内接收 Project CARS 2 广播的 UDP 遥测，在本地自动识别并保存每一圈的圈速、分段和遥测曲线，随时回看自己的练习历史。
 
-> 仓库状态：**M0 协议验证完成**（2026-12-17）。已用真实 Practice 抓包确认游戏在 `UDP Protocol Version = Project CARS 1` 下发送 PC1 兼容格式（1367 B telemetry @ 60 Hz + 1347 B strings），圈速/分段/无效圈标记/车辆赛道信息全部可用；解码器与 App 代码尚未开始，Xcode 工程需在 macOS 上创建。
+> 仓库状态：**TelemetryCore 核心完成**（2026-12-17）。已完成：实测验证协议、Swift 解码器（1367 B telemetry / 1347 B strings / 1028 B strings+）、计圈状态机 `LapTracker`、回放 CLI `pc2replay`、14 个单元测试（含整段真实 Practice 抓包回放：1 个有效圈 2:16.020 + 1 个中断无效圈）。iOS App target（SwiftUI / SwiftData / UDP 接收）尚未开始，需在 macOS 上创建 Xcode 工程。
 
 ## 目标
 
@@ -65,6 +65,22 @@ Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play 
 ```text
 .
 ├── README.md                             项目总览、路线图
+├── Package.swift                         Swift Package：TelemetryCore + pc2replay + 测试
+├── Sources/
+│   ├── TelemetryCore/                    Swift 核心库（无 UI 依赖，iOS 17+ / macOS 14+）
+│   │   ├── ByteReader.swift              小端读取与规范化辅助
+│   │   ├── Packets.swift                 枚举、ParticipantInfo、TelemetryPacket、字符串包
+│   │   ├── PacketDecoder.swift           按长度识别协议并解码
+│   │   ├── CaptureFile.swift             .pc2rec 读取
+│   │   ├── LapTracker.swift              场次/计圈/分段/无效圈状态机
+│   │   └── Replay.swift                  整段回放与文本报告
+│   └── pc2replay/main.swift              回放 CLI（swift run pc2replay <capture>）
+├── Tests/TelemetryCoreTests/
+│   ├── Fixtures/short_window.pc2rec      81 帧小样本（字符串包 + 1.2 s 遥测，随仓库提交）
+│   ├── TestSupport.swift                 合成包构造器
+│   ├── DecoderTests.swift                字段偏移/位域/切片/样本回放测试
+│   ├── LapTrackerTests.swift             计圈状态机合成场景测试
+│   └── CaptureReplayTests.swift          整段真实抓包回放（缺文件时自动 skip）
 ├── docs/
 │   ├── architecture.md                   iOS App 架构、数据模型、计圈状态机
 │   ├── pc2-udp-protocol.md               PC2 UDP 协议速查（PC1 兼容格式实测版 + PC2 原生备选）
@@ -74,7 +90,8 @@ Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play 
 │       └── 0001-ios-transport-broadcast-vs-unicast-relay.md
 └── tools/
     ├── pc2_capture.py                    Windows 端抓包 / UDP 单播中继（生成 .pc2rec）
-    └── pc2_analyze.py                    .pc2rec 离线分析：会话信息、圈速、分段、有效性
+    ├── pc2_analyze.py                    .pc2rec 离线分析（Python 参考实现）
+    └── swift_env.sh                      Git Bash 下配置 Windows Swift 工具链环境
 ```
 
 ## 路线图
@@ -82,7 +99,7 @@ Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play 
 | 里程碑 | 内容 | 产出 |
 | --- | --- | --- |
 | M0 协议取证 ✅ | 抓取 Quick Play → Practice 真实遥测，确认协议版本、包频率、圈速/分段/无效圈字段 | 已完成：见 [验证记录](docs/captures/2026-12-17-practice-sakitto.md)；剩余补测场景见协议文档 §6 |
-| M1 接收与解码 | `TelemetryCore` 解码 PC2 原生包 + 单元测试；iPhone 端 UDP 监听、实时状态页 | 可显示速度/挡位/圈速的 App 原型 |
+| M1 接收与解码 ◐ | `TelemetryCore` 解码器 + LapTracker + 回放 CLI + 单元测试（已完成，Windows Swift 6.4.4 验证）；iPhone 端 UDP 监听、实时状态页（待 macOS/Xcode） | 可显示速度/挡位/圈速的 App 原型 |
 | M2 计圈与历史 | 计圈状态机、官方圈速校验、无效圈判定、SwiftData 持久化、历史列表 | 可日常刷圈使用的 MVP |
 | M3 遥测回看 | 每圈曲线（速度/油门/刹车/挡位/RPM）、分段、两圈对比 | 圈速分析页 |
 | M4 分发 | 申请 multicast 授权或内置 PC 中继、TestFlight | 可安装到真机 |
@@ -110,10 +127,30 @@ python tools/pc2_capture.py --relay 192.168.1.50:5606
 
 抓到的文件不要提交到仓库（已在 `.gitignore` 中忽略），验证完成后挑选一段脱敏样本放入测试夹具。
 
+### Swift 核心库：测试与回放
+
+```bash
+# macOS / Linux
+swift test
+swift run pc2replay captures/practice.pc2rec
+```
+
+```bash
+# 本机 Windows（Git Bash）：先配置 Swift 6.4.4 工具链，scratch 目录放 %TEMP%
+source tools/swift_env.sh
+swift test --scratch-path "$(cygpath -m "$TEMP")/pc2telemetry-swift-build"
+swift run --scratch-path "$(cygpath -m "$TEMP")/pc2telemetry-swift-build" pc2replay captures/practice.pc2rec
+```
+
+- `CaptureReplayTests` 读取仓库根目录的 `captures/practice.pc2rec`（或用环境变量 `PC2_CAPTURE` 指定路径），文件不存在时自动 skip。
+- `pc2replay` 的输出与 `tools/pc2_analyze.py` 对齐：`lap 1: 2:16.020 [VALID]`、`S1 44.228 | S2 55.982 | S3 35.811`、`incomplete lap 2: discarded at 17.843 s (invalidated=true)`。
+- Windows 下 `swift test` 若因环境问题不显示用例输出，可直接运行已构建的 `TelemetryCoreTests-test-runner.exe --testing-library xctest`（PATH 需包含 `tools/swift_env.sh` 设置的目录）。
+
 ## 参考资料
 
 - PC2 自带 PC1 兼容输出参考代码 `projectcar1 UDP.hpp`（SMS）— 当前目标协议的直接依据
 - Slightly Mad Studios, `SMS_UDP_Definitions.hpp`（v2 Patch 5）— PC2 原生协议（备选）
+- PC2 自带 PC1 兼容输出参考代码 `projectcar1 UDP.hpp`（SMS）— PC1 格式偏移与位域的直接依据
 - 协议偏移交叉核对：[ams2-telemetry protocol/layouts.ts](https://github.com/chris-r-uol/ams2-telemetry/blob/main/src/shared/protocol/layouts.ts)（AMS2 与 PC2 共用该协议，AMS2 额外追加了 tickCount）
 - RS Dash PC2 设置说明（推荐 `Project CARS 1` 协议版本、端口 5606 仅支持广播）：<https://www.rsdash.com/rs-dash-pcars2>
 - SRT PC2 设置说明（UDP 频率表、协议版本选择）：<https://srt-app.com/games/PCARS2/>
