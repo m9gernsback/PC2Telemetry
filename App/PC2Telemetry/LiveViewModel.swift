@@ -52,6 +52,23 @@ final class LiveViewModel: ObservableObject {
         self.context = context
     }
 
+    #if DEBUG
+    /// Simulator-only snapshot so dashboards can be previewed without the game.
+    func applyDebugPreviewIfRequested() {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("-previewDash") else { return }
+        status = .listening
+        live = .preview
+        metadata.trackLocation = "Sakitto"
+        metadata.trackVariation = "Grand Prix"
+        metadata.carName = "Porsche 911 Carrera S (992)"
+        metadata.carClassName = "Road B"
+        diagnostics.telemetryPackets = 1
+        diagnostics.packetsPerSecond = 30
+        isSessionActive = true
+    }
+    #endif
+
     func start() {
         guard status != .listening else { return }
         do {

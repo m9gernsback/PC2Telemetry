@@ -1,40 +1,167 @@
 import Foundation
 import TelemetryCore
 
-/// Values shown on the live page, taken from the latest telemetry packet.
+/// Values shown on the live page and dashboards, taken from the latest telemetry packet.
 struct LiveSnapshot: Equatable, Sendable {
     var speedKPH: Float = 0
     var gear: Int = 0
+    var numGears: Int = 0
     var rpm: UInt16 = 0
     var maxRpm: UInt16 = 0
     var throttle: Float = 0
     var brake: Float = 0
+    var clutch: Float = 0
+    var steering: Float = 0
+    var fuelLevel: Float = 0
+    var fuelCapacity: UInt8 = 0
+    var oilTempCelsius: Int16 = 0
+    var waterTempCelsius: Int16 = 0
+    var oilPressureKPa: UInt16 = 0
+    var waterPressureKPa: UInt16 = 0
+    var tyreTemp: [UInt8] = [0, 0, 0, 0]
+    var tyreWear: [UInt8] = [0, 0, 0, 0]
+    var tyrePressure: [UInt16] = [0, 0, 0, 0]
+    var brakeTempCelsius: [Int16] = [0, 0, 0, 0]
     var currentTime: TimeInterval?
     var lastLapTime: TimeInterval?
     var bestLapTime: TimeInterval?
+    var currentSector1Time: TimeInterval?
+    var currentSector2Time: TimeInterval?
+    var currentSector3Time: TimeInterval?
     var lapNumber: Int = 0
     var sector: Int = 0
+    var racePosition: Int = 0
+    var lapDistanceMeters: UInt16 = 0
+    var trackLengthMeters: Float = 0
     var isLapInvalidated = false
     var isOnTrack = false
+    var isABSActive = false
+    var isTCSActive = false
+    var isEngineRunning = false
+    var pitMode: UInt8 = 0
+    var ambientTemperature: Int8 = 0
+    var trackTemperature: Int8 = 0
 
     init() {}
 
     init(packet: TelemetryPacket) {
         speedKPH = packet.speedKPH
         gear = packet.gear
+        numGears = packet.numGears
         rpm = packet.rpm
         maxRpm = packet.maxRpm
         throttle = packet.throttle
         brake = packet.brake
+        clutch = packet.clutch
+        steering = packet.steering
+        fuelLevel = packet.fuelLevel
+        fuelCapacity = packet.fuelCapacity
+        oilTempCelsius = packet.oilTempCelsius
+        waterTempCelsius = packet.waterTempCelsius
+        oilPressureKPa = packet.oilPressureKPa
+        waterPressureKPa = packet.waterPressureKPa
+        tyreTemp = packet.tyreTemp
+        tyreWear = packet.tyreWear
+        tyrePressure = packet.airPressure
+        brakeTempCelsius = packet.brakeTempCelsius
         currentTime = packet.currentTime
         lastLapTime = packet.lastLapTime
         bestLapTime = packet.bestLapTime
+        currentSector1Time = packet.currentSector1Time
+        currentSector2Time = packet.currentSector2Time
+        currentSector3Time = packet.currentSector3Time
         let participant = packet.viewedParticipant
         lapNumber = participant?.currentLap ?? 0
         sector = participant?.currentSector ?? 0
+        racePosition = participant?.racePosition ?? 0
+        lapDistanceMeters = participant?.currentLapDistance ?? 0
+        trackLengthMeters = packet.trackLength
         isLapInvalidated = packet.isLapInvalidated || (participant?.isLapInvalidated ?? false)
         isOnTrack = packet.gameState == .inGamePlaying && packet.viewedParticipantIndex >= 0
+        isABSActive = packet.isAntiLockActive || packet.carFlags & 0x10 != 0
+        isTCSActive = packet.carFlags & 0x40 != 0
+        isEngineRunning = packet.carFlags & 0x02 != 0
+        pitMode = packet.pitMode
+        ambientTemperature = packet.ambientTemperature
+        trackTemperature = packet.trackTemperature
     }
+
+    var rpmFraction: Double {
+        guard maxRpm > 0 else { return 0 }
+        return min(1, max(0, Double(rpm) / Double(maxRpm)))
+    }
+
+    /// PC1 fuel is usually litres; some sessions report a 0...1 tank fraction.
+    var fuelLitres: Double {
+        if fuelCapacity > 1, fuelLevel > 0, fuelLevel <= 1 {
+            return Double(fuelLevel) * Double(fuelCapacity)
+        }
+        return Double(fuelLevel)
+    }
+
+    var fuelFraction: Double {
+        if fuelCapacity > 0 {
+            return min(1, max(0, fuelLitres / Double(fuelCapacity)))
+        }
+        if fuelLevel <= 1 {
+            return min(1, max(0, Double(fuelLevel)))
+        }
+        return 0
+    }
+
+    var currentSectorTime: TimeInterval? {
+        switch sector {
+        case 1: return currentSector1Time
+        case 2: return currentSector2Time
+        case 3: return currentSector3Time
+        default: return currentTime
+        }
+    }
+
+    var lapProgress: Double {
+        guard trackLengthMeters > 1 else { return 0 }
+        return min(1, max(0, Double(lapDistanceMeters) / Double(trackLengthMeters)))
+    }
+
+    #if DEBUG
+    static var preview: LiveSnapshot {
+        var snapshot = LiveSnapshot()
+        snapshot.speedKPH = 187
+        snapshot.gear = 4
+        snapshot.numGears = 6
+        snapshot.rpm = 7120
+        snapshot.maxRpm = 8000
+        snapshot.throttle = 0.86
+        snapshot.brake = 0.04
+        snapshot.clutch = 0
+        snapshot.steering = -0.18
+        snapshot.fuelLevel = 38.4
+        snapshot.fuelCapacity = 64
+        snapshot.oilTempCelsius = 104
+        snapshot.waterTempCelsius = 91
+        snapshot.oilPressureKPa = 420
+        snapshot.waterPressureKPa = 140
+        snapshot.tyreTemp = [82, 88, 79, 84]
+        snapshot.tyreWear = [18, 22, 14, 16]
+        snapshot.tyrePressure = [186, 191, 178, 182]
+        snapshot.brakeTempCelsius = [312, 338, 246, 251]
+        snapshot.currentTime = 83.417
+        snapshot.lastLapTime = 136.020
+        snapshot.bestLapTime = 136.020
+        snapshot.currentSector1Time = 44.228
+        snapshot.currentSector2Time = 39.189
+        snapshot.lapNumber = 3
+        snapshot.sector = 2
+        snapshot.racePosition = 1
+        snapshot.lapDistanceMeters = 3120
+        snapshot.trackLengthMeters = 5384
+        snapshot.isOnTrack = true
+        snapshot.isEngineRunning = true
+        snapshot.ambientTemperature = 21
+        snapshot.trackTemperature = 31
+        return snapshot
+    }
+    #endif
 }
 
 struct ReceiverDiagnostics: Equatable, Sendable {
@@ -79,8 +206,8 @@ final class TelemetryPipeline {
         var events: [PipelineEvent]
     }
 
-    /// Live values refresh at 10 Hz; lap and session events are emitted at once.
-    private static let emitIntervalNs: UInt64 = 100_000_000
+    /// Live values refresh at 30 Hz so the dashboards stay readable; lap and session events are emitted at once.
+    private static let emitIntervalNs: UInt64 = 33_000_000
     /// No packet for this long ends the session.
     private static let silenceTimeoutSeconds: Double = 10
     /// Documented PC2 native-protocol packet sizes (see tools/pc2_capture.py).

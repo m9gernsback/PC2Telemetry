@@ -26,4 +26,15 @@ enum LapFormatter {
         default: return "\(gear)"
         }
     }
+
+    static func percent(_ value: Float) -> String {
+        String(format: "%.0f", min(max(value, 0), 1) * 100)
+    }
+
+    static func fuel(litres: Double, capacity: UInt8) -> String {
+        if capacity > 0 {
+            return String(format: "%.1f / %d L", litres, capacity)
+        }
+        return String(format: "%.1f L", litres)
+    }
 }

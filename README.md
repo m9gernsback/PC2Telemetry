@@ -14,7 +14,7 @@ Project CARS 2 官方服务已停止，Time Trial 无法使用，而 Quick Play 
 
 ## 非目标（当前阶段）
 
-- 不替代 RS Dash / SimHub 做实时仪表盘（实时页只做基础状态展示）。
+- 不做 RS Dash 那种可编辑仪表盘商店；实时页提供驾驶 HUD 和车辆状态两套固定布局。
 - 不直接读取 Windows Shared Memory——iOS 无法访问 PC 的共享内存，只能通过 UDP 或 PC 端转发。
 - 不支持 Project CARS 1 / 3、Assetto Corsa 等其他游戏。
 - 不做云同步、社区排行榜（官方服务已停，做本地个人记录即可）。
