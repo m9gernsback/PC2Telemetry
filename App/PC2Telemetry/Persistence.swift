@@ -73,6 +73,16 @@ final class SessionRecord {
         return parts.isEmpty ? "未知车型" : parts.joined(separator: " · ")
     }
 
+    /// Track layout identity, used to filter and overlay laps.
+    var trackKey: String {
+        "\(trackLocation)|\(trackVariation)"
+    }
+
+    /// Car identity used by history filters.
+    var carKey: String {
+        carName
+    }
+
     /// Track + car identity, used to group personal bests.
     var comboKey: String {
         "\(trackLocation)|\(trackVariation)|\(carName)"
@@ -125,5 +135,20 @@ final class LapRecord {
 
     var sectorText: String {
         "S1 \(LapFormatter.sector(sector1)) | S2 \(LapFormatter.sector(sector2)) | S3 \(LapFormatter.sector(sector3))"
+    }
+
+    /// Label used when picking a lap to overlay, including session context.
+    var compareTitle: String {
+        var parts = ["第 \(lapNumber) 圈", LapFormatter.time(timeSeconds)]
+        if let session {
+            parts.append(session.startedAt.formatted(date: .abbreviated, time: .omitted))
+            if !session.carName.isEmpty {
+                parts.append(session.carName)
+            }
+        }
+        if !isValid {
+            parts.append("无效")
+        }
+        return parts.joined(separator: " · ")
     }
 }

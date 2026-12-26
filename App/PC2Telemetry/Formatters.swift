@@ -13,6 +13,12 @@ enum LapFormatter {
         return String(format: "%.3f", seconds)
     }
 
+    /// Signed gap versus a reference lap, e.g. `+0.342` or `-1.205`.
+    static func delta(_ seconds: TimeInterval) -> String {
+        let sign = seconds >= 0 ? "+" : "-"
+        return String(format: "%@%.3f", sign, abs(seconds))
+    }
+
     static func gear(_ gear: Int) -> String {
         switch gear {
         case -1: return "R"
